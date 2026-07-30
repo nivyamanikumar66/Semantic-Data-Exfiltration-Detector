@@ -1,0 +1,26 @@
+# Python virtual env & cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.venv/
+venv/
+ENV/
+env/
+.env
+
+# SQLite Databases
+*.db
+*.sqlite3
+
+# Node modules & build outputs
+node_modules/
+dist/
+.eslintcache
+.vite/
+
+# OS specific files
+.DS_Store
+Thumbs.db
+*.lnk
