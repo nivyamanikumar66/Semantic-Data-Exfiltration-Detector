@@ -38,21 +38,45 @@ def normalize_text(text: str) -> str:
     return " ".join(text.split())
 
 def extract_numbers(text: str) -> List[str]:
-    """Extract numeric values and word representation numbers from text."""
+    """Extract numeric values and convert word-number phrases into numeric values."""
     normalized = normalize_text(text)
-    words = normalized.split()
     numbers = []
-    
-    # Extract digits like 8, 8000000, $8, 8.5
+
+    # Extract numeric digits: 8, 8000000, $8, 8.5
     digit_matches = re.findall(r'\b\$?\d+(?:\.\d+)?\b', normalized)
     for dm in digit_matches:
         numbers.append(dm.replace("$", ""))
 
-    # Extract word numbers
-    for w in words:
-        if w in WORD_TO_NUM:
-            numbers.append(w)
-            
+    # Convert word-number phrases such as:
+    # "eight million" -> 8000000
+    # "one hundred twenty thousand" -> 120000
+    current = 0
+    total = 0
+    found_number = False
+
+    for word in normalized.split():
+        if word not in WORD_TO_NUM:
+            if found_number:
+                numbers.append(str(total + current))
+                current = 0
+                total = 0
+                found_number = False
+            continue
+
+        found_number = True
+        value = WORD_TO_NUM[word]
+
+        if word == "hundred":
+            current = max(current, 1) * 100
+        elif word in ("thousand", "million", "billion"):
+            total += max(current, 1) * value
+            current = 0
+        else:
+            current += value
+
+    if found_number:
+        numbers.append(str(total + current))
+
     return list(set(numbers))
 
 def extract_proper_nouns(text: str) -> List[str]:
@@ -168,11 +192,7 @@ JSON response:
         return None
 
 def verify_factual_overlap(protected_text: str, scan_text: str) -> Dict[str, Any]:
-    """Wrapper that tries the LLM verifier first, falling back to local verifier."""
-    if settings.OPENAI_API_KEY:
-        llm_result = llm_factual_overlap(protected_text, scan_text)
-        if llm_result:
-            return llm_result
+    """Use local factual verification for fast offline detection."""
     return local_factual_overlap(protected_text, scan_text)
 
 def run_detection_pipeline(db: Session, input_text: str) -> schemas.ScanResponse:
@@ -285,12 +305,23 @@ def run_detection_pipeline(db: Session, input_text: str) -> schemas.ScanResponse
     factual_confidence = factual_result["confidence"]
     matched_facts = factual_result["matched_facts"]
     factual_reason = factual_result["reason"]
-
-    # 4. Hybrid Risk Scoring
-    # Base score is weighted average of semantic similarity and factual overlap confidence
-    base_score = (best_similarity * w_semantic) + (factual_confidence * w_factual)
     
-    # Adjust score based on sensitivity multiplier
+    # 4. Hybrid Risk Scoring
+    base_score = (best_similarity * w_semantic) + (factual_confidence * w_factual)
+
+# If confidential facts are reconstructed, enforce a minimum
+# risk based on the protected record's sensitivity.
+    if factual_overlap:
+        if best_record.sensitivity == "CRITICAL":
+            base_score = max(base_score, t_crit)
+    elif best_record.sensitivity == "HIGH":
+        base_score = max(base_score, t_high)
+    elif best_record.sensitivity == "MEDIUM":
+        base_score = max(base_score, t_med)
+    else:
+        base_score = max(base_score, t_low)
+
+    # Apply sensitivity multiplier
     multiplier = SENSITIVITY_MULTIPLIERS.get(best_record.sensitivity, 1.0)
     adjusted_score = min(max(base_score * multiplier, 0.0), 1.0)
 

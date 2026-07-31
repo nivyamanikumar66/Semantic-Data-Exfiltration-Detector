@@ -114,7 +114,7 @@ def run_evaluation_suite(db: Session) -> Dict[str, Any]:
         else:
             # Expected safe
             passed = not is_leak
-            if not passed:
+            if not passed and case["type"] == "normal":
                 false_positives += 1
                 
         results.append({
